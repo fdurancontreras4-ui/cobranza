@@ -23,7 +23,7 @@
           display: inline-flex; align-items: center; justify-content: center; font-size: 13px; }
   textarea, input, select { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; background: #fff; color: var(--text); }
   textarea { min-height: 140px; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
-  input[type=checkbox] { width: auto; }
+  input[type=checkbox], input[type=radio] { width: auto; }
   label { display: block; font-weight: 600; margin-bottom: 4px; font-size: 13px; }
   .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
@@ -107,6 +107,11 @@
 
   <section class="card" id="stepPreview" hidden>
     <h2><span class="step">4</span> Vista previa y copiar</h2>
+    <div style="display:flex;gap:8px 22px;flex-wrap:wrap;align-items:center;margin:0 0 12px">
+      <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="radio" name="fmt" value="tabla" checked> Solo la tabla</label>
+      <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="radio" name="fmt" value="completo"> Correo completo (mensaje, resumen y datos de pago)</label>
+      <label style="display:flex;gap:6px;align-items:center;margin:0"><input type="checkbox" id="optPaid"> Mostrar facturas depositadas en verde y etiquetar en rojo las que están en deuda</label>
+    </div>
     <div class="row" style="margin:0 0 12px">
       <button id="btnCopyRich">📋 Copiar para pegar en el correo</button>
       <button class="secondary" id="btnCopyHtml">Copiar código HTML</button>
@@ -141,7 +146,7 @@ const PAGO_DEFAULT = {
   cuentaUSD: "1161464960",
   email: "cobranzamx@geovictoria.com"
 };
-const COLOR = { header: "#4BA3DB", vencido: "#C0392B", vigente: "#2B7FB8", abonoBg: "#FFF8E1", line: "#E5E7EB", text: "#333333", soft: "#F4F8FB" };
+const COLOR = { ok: "#1E8449", pagoBg: "#E3F6E8", header: "#4BA3DB", vencido: "#C0392B", vigente: "#2B7FB8", abonoBg: "#FFF8E1", line: "#E5E7EB", text: "#333333", soft: "#F4F8FB" };
 
 const SAMPLE = `RAZON SOCIAL	N° DOCTO	F EMISIÓN	F VENC,	MONEDA	 TOTAL 	ESTADO	MONTO PAGADO	FECHA DE PAGO	BANCO
 AUTOPISTA URBANA NORTE	F05570	09/07/2024	07/10/2024	MXN	 7.308,00 	DEBE
@@ -238,7 +243,8 @@ function parseRaw(text) {
     const c = split(lines[i]).map(x => (x || "").trim());
     const get = k => map[k] !== undefined ? (c[map[k]] || "") : "";
     const estado = norm(get("estado"));
-    const cancelada = /CANCEL|ANULAD|PAGAD/.test(estado);
+    const cancelada = /CANCEL|PAGAD/.test(estado);   // cancelada/pagada = depositada
+    if (/ANULAD/.test(estado)) { omitidas++; continue; }
     const total = parseAmount(get("total"));
     const folio = get("folio");
     if (!folio || total == null) {
@@ -251,7 +257,9 @@ function parseRaw(text) {
     const pagada = cancelada || (abono != null && abono >= total - 0.005);
     const abonada = !pagada && (/ABON|PARCIAL/.test(estado) || (abono != null && abono > 0));
     rows.push({
-      id: i, include: !pagada, pagada,
+      id: i, include: true, pagada,
+      pagoMonto: pagada ? (abono || total) : null,
+      pagoFecha: pagada ? parseDate(get("fabono")) : null,
       razon: (get("razon") || "(sin razón social)").replace(/\s+/g, " "),
       rfc: get("rfc"),
       folio, total,
@@ -279,7 +287,8 @@ function loadData() {
   const pagadas = rows.filter(r => r.pagada).length;
   msg.className = "msg ok";
   msg.textContent = `${plural(rows.length - pagadas, "factura pendiente", "facturas pendientes")} · ${plural(clients.length, "razón social", "razones sociales")}` +
-    (pagadas + omitidas ? ` · ${pagadas + omitidas} canceladas/pagadas fuera` : "") +
+    (pagadas ? ` · ${plural(pagadas, "pagada", "pagadas")} (salen solo si activas "Mostrar facturas depositadas")` : "") +
+    (omitidas ? ` · ${omitidas} anuladas fuera` : "") +
     (errors.length ? ` · ${errors.length} fila(s) ignoradas` : "");
   selected = new Set(clients.length === 1 ? [clients[0].name] : []);
   $("#search").value = "";
@@ -325,7 +334,7 @@ function groupByRazon(rows) {
   rows.forEach(r => { if (!g.has(r.razon)) g.set(r.razon, []); g.get(r.razon).push(r); });
   return [...g.entries()].sort((a, b) => a[0].localeCompare(b[0]));
 }
-function saldoOf(r) { return r.abonada && r.abono ? +(r.total - r.abono).toFixed(2) : r.total; }
+function saldoOf(r) { if (r.pagada) return 0; return r.abonada && r.abono ? +(r.total - r.abono).toFixed(2) : r.total; }
 
 function renderRows() {
   const t = $("#rowsTable");
@@ -335,8 +344,8 @@ function renderRows() {
   groupByRazon(rows).forEach(([razon, list]) => {
     html += `<tr class="grp"><td colspan="11">${esc(razon)}</td></tr>`;
     list.slice().sort(byVenc).forEach(r => {
-      const sit = r.pagada ? '<span class="pill pag">PAGADA/CANCELADA</span>' : isVencida(r) ? '<span class="pill venc">VENCIDA</span>' : '<span class="pill vig">VIGENTE</span>';
-      html += `<tr data-id="${r.id}" class="${r.include ? "" : "off"}">
+      const sit = r.pagada ? '<span class="pill pag">PAGADA</span>' : isVencida(r) ? '<span class="pill venc">VENCIDA</span>' : '<span class="pill vig">VIGENTE</span>';
+      html += `<tr data-id="${r.id}" class="${r.include && !(r.pagada && !showPaid()) ? "" : "off"}">
         <td><input type="checkbox" data-f="include" ${r.include ? "checked" : ""}></td>
         <td><b>${esc(r.folio)}</b></td>
         <td>${fmtDate(r.emision)}</td>
@@ -344,7 +353,7 @@ function renderRows() {
         <td>${esc(r.moneda)}</td>
         <td>${fmtMoney(r.total)}</td>
         <td>${sit}</td>
-        <td><input type="checkbox" data-f="abonada" ${r.abonada ? "checked" : ""}></td>
+        <td><input type="checkbox" data-f="abonada" ${r.abonada ? "checked" : ""} ${r.pagada ? "disabled" : ""}></td>
         <td><input type="number" step="0.01" min="0" data-f="abono" value="${r.abono ?? ""}" ${r.abonada ? "" : "disabled"} placeholder="0.00"></td>
         <td><input type="date" data-f="fabono" value="${isoDate(r.fabono)}" ${r.abonada ? "" : "disabled"}></td>
         <td data-saldo>${fmtMoney(saldoOf(r))}</td>
@@ -366,6 +375,8 @@ function validate() {
   $("#rowsMsg").innerHTML = issues.length ? `<div class="msg warn">⚠️ ${issues.map(esc).join("<br>⚠️ ")}</div>` : "";
 }
 
+const showPaid = () => $("#optPaid").checked;
+const fmtMode = () => document.querySelector("input[name=fmt]:checked").value;
 $("#rowsTable").addEventListener("input", e => {
   const tr = e.target.closest("tr[data-id]"); if (!tr) return;
   const r = invoices.find(x => x.id == tr.dataset.id); const f = e.target.dataset.f;
@@ -386,54 +397,86 @@ const TDR = TD + "text-align:right;white-space:nowrap;";
 const sumByCur = rows => rows.reduce((o, r) => (o[r.moneda] = (o[r.moneda] || 0) + saldoOf(r), o), {});
 const curText = obj => Object.entries(obj).map(([m, v]) => `${fmtMoney(v)} ${m}`).join(" + ");
 
-function buildTable(rows, tipo) {
-  const showAbono = rows.some(r => r.abonada && r.abono);
+const TAG = (txt, bg, fg) => `<span style="${FONT}display:inline-block;padding:2px 9px;border-radius:10px;background:${bg};color:${fg};border:1px solid ${fg === "#ffffff" ? bg : fg};font-size:11px;font-weight:bold;white-space:nowrap;">${txt}</span>`;
+function tagOf(r) {
+  if (r.pagada) return TAG("PAGADA", COLOR.ok, "#ffffff");
+  return isVencida(r) ? TAG("EN DEUDA", COLOR.vencido, "#ffffff") : TAG("POR VENCER", "#FDECEA", COLOR.vencido);
+}
+
+// tipo: "venc" | "vig" | "pag" | "mix" (todas juntas). tags: agrega columna Estatus con etiqueta.
+function buildTable(rows, tipo, tags) {
+  const hasPaid = rows.some(r => r.pagada);
+  const showAbono = hasPaid || rows.some(r => r.abonada && r.abono);
+  const showDias = tipo === "venc" || tipo === "mix";
   const corte = corteDate();
-  const color = tipo === "venc" ? COLOR.vencido : COLOR.text;
   const cols = ["Factura", "Fecha de Emisión", "Fecha de Vencimiento"];
-  if (tipo === "venc") cols.push("Días Vencida");
+  if (showDias) cols.push("Días Vencida");
   cols.push("Moneda", "Total Factura");
-  if (showAbono) cols.push("Monto Abonado", "Fecha de Abono");
+  if (showAbono) cols.push(hasPaid ? "Monto Abonado / Pagado" : "Monto Abonado", hasPaid ? "Fecha de Abono / Pago" : "Fecha de Abono");
   cols.push("Saldo Pendiente");
+  if (tags) cols.push("Estatus");
 
   const head = cols.map(c => `<th style="${TH}">${c}</th>`).join("");
   const body = rows.map(r => {
-    const ab = r.abonada && r.abono;
-    const bg = ab ? `background:${COLOR.abonoBg};` : "";
-    const dias = r.venc ? Math.round((corte - r.venc) / 86400000) : "";
-    let tds = `<td style="${TD}${bg}white-space:nowrap;"><b>${esc(r.folio)}</b>${ab ? `<br><span style="font-size:11px;color:#8a6d00;">Abono parcial</span>` : ""}</td>
+    const paid = r.pagada, venc = !paid && isVencida(r);
+    const ab = paid ? r.pagoMonto : (r.abonada && r.abono);
+    const abFecha = paid ? r.pagoFecha : r.fabono;
+    const bg = paid ? `background:${COLOR.pagoBg};` : (ab ? `background:${COLOR.abonoBg};` : "");
+    const dias = venc && r.venc ? Math.round((corte - r.venc) / 86400000) : "";
+    const color = paid ? COLOR.ok : (tipo === "venc" || (tipo === "mix" && venc)) ? COLOR.vencido : COLOR.text;
+    let tds = `<td style="${TD}${bg}white-space:nowrap;"><b>${esc(r.folio)}</b>${ab && !paid ? `<br><span style="font-size:11px;color:#8a6d00;">Abono parcial</span>` : ""}</td>
       <td style="${TD}${bg}white-space:nowrap;">${fmtDate(r.emision)}</td><td style="${TD}${bg}white-space:nowrap;">${fmtDate(r.venc)}</td>`;
-    if (tipo === "venc") tds += `<td style="${TDR}${bg}color:${COLOR.vencido};">${dias}</td>`;
+    if (showDias) tds += `<td style="${TDR}${bg}color:${COLOR.vencido};">${dias}</td>`;
     tds += `<td style="${TD}${bg}">${esc(r.moneda)}</td><td style="${TDR}${bg}">${fmtMoney(r.total)}</td>`;
     if (showAbono) tds += ab
-      ? `<td style="${TDR}${bg}color:#1e8449;">${fmtMoney(r.abono)}</td><td style="${TD}${bg}white-space:nowrap;">${fmtDate(r.fabono) || "—"}</td>`
+      ? `<td style="${TDR}${bg}color:${COLOR.ok};">${fmtMoney(ab)}</td><td style="${TD}${bg}white-space:nowrap;">${fmtDate(abFecha) || "—"}</td>`
       : `<td style="${TDR}${bg}color:#999;">—</td><td style="${TD}${bg}color:#999;">—</td>`;
     tds += `<td style="${TDR}${bg}font-weight:bold;color:${color};">${fmtMoney(saldoOf(r))}</td>`;
+    if (tags) tds += `<td style="${TD}${bg}">${tagOf(r)}</td>`;
     return `<tr>${tds}</tr>`;
   }).join("");
 
-  const totalRows = Object.entries(sumByCur(rows)).map(([m, v]) =>
-    `<tr><td colspan="${cols.length - 1}" style="${TDR}font-weight:bold;background:${COLOR.soft};">Subtotal ${m}</td>
-     <td style="${TDR}font-weight:bold;background:${COLOR.soft};color:${color};">${fmtMoney(v)}</td></tr>`).join("");
+  const debt = rows.filter(r => !r.pagada);
+  const color = tipo === "venc" ? COLOR.vencido : COLOR.text;
+  const totalRows = !debt.length ? "" : Object.entries(sumByCur(debt)).map(([m, v]) =>
+    `<tr><td colspan="${cols.length - 1 - (tags ? 1 : 0)}" style="${TDR}font-weight:bold;background:${COLOR.soft};">Subtotal ${m}</td>
+     <td style="${TDR}font-weight:bold;background:${COLOR.soft};color:${color};">${fmtMoney(v)}</td>${tags ? `<td style="${TD}background:${COLOR.soft};"></td>` : ""}</tr>`).join("");
 
   return `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;width:100%;max-width:900px;${FONT}">
     <thead><tr>${head}</tr></thead><tbody>${body}${totalRows}</tbody></table>`;
 }
 
-function buildSection(rows, tipo) {
-  const color = tipo === "venc" ? COLOR.vencido : COLOR.vigente;
-  const label = tipo === "venc" ? "⚠️ Facturas vencidas" : "📅 Facturas vigentes – por vencer";
-  let html = `<p style="margin:26px 0 4px;${FONT}font-size:16px;font-weight:bold;color:${color};">${label}: ${plural(rows.length, "factura", "facturas")} · ${curText(sumByCur(rows))}</p>`;
+function buildSection(rows, tipo, tags) {
+  const color = tipo === "venc" ? COLOR.vencido : tipo === "pag" ? COLOR.ok : COLOR.vigente;
+  const label = tipo === "venc" ? "⚠️ Facturas vencidas" : tipo === "pag" ? "✅ Facturas depositadas" : "📅 Facturas vigentes – por vencer";
+  const tot = tipo === "pag" ? "" : ` · ${curText(sumByCur(rows))}`;
+  let html = `<p style="margin:26px 0 4px;${FONT}font-size:16px;font-weight:bold;color:${color};">${label}: ${plural(rows.length, "factura", "facturas")}${tot}</p>`;
   groupByRazon(rows).forEach(([razon, list]) => {
     const rfc = rfcs[razon];
     html += `<p style="margin:16px 0 6px;${FONT}font-size:14px;color:${COLOR.text};"><b>${esc(razon)}</b>${rfc ? ` &nbsp;·&nbsp; RFC: ${esc(rfc)}` : ""} &nbsp;·&nbsp; ${plural(list.length, "factura", "facturas")}</p>`;
-    html += buildTable(list.sort(byVenc), tipo);
+    html += buildTable(list.sort(byVenc), tipo, tags);
   });
   return html;
 }
 
+// Solo tablas: una por razón social (con facturas en deuda y, si se activa, las depositadas)
+function buildOnlyTables(rows, paid, tags) {
+  const all = rows.concat(paid);
+  if (!all.length) return `<p style="margin:0;${FONT}font-size:14px;color:${COLOR.text};"><i>No hay facturas seleccionadas.</i></p>`;
+  const groups = groupByRazon(all);
+  return `<div style="${FONT}color:${COLOR.text};">` + groups.map(([razon, list]) => {
+    const rfc = rfcs[razon];
+    const cap = groups.length > 1 ? `<p style="margin:16px 0 6px;${FONT}font-size:14px;color:${COLOR.text};"><b>${esc(razon)}</b>${rfc ? ` &nbsp;·&nbsp; RFC: ${esc(rfc)}` : ""}</p>` : "";
+    return cap + buildTable(list.sort(byVenc), "mix", tags);
+  }).join("") + `</div>`;
+}
+
 function buildEmail() {
-  const rows = selectedRows().filter(r => r.include);
+  const sel = selectedRows().filter(r => r.include);
+  const rows = sel.filter(r => !r.pagada);
+  const tags = showPaid();
+  const paid = tags ? sel.filter(r => r.pagada) : [];
+  if (fmtMode() === "tabla") return buildOnlyTables(rows, paid, tags);
   const venc = rows.filter(isVencida), vig = rows.filter(r => !isVencida(r));
   const P = `margin:0 0 12px;${FONT}font-size:14px;color:${COLOR.text};line-height:1.5;`;
   let html = `<div style="${FONT}color:${COLOR.text};">`;
@@ -446,9 +489,10 @@ function buildEmail() {
     .replace(/\{vencido\}/g, `<b>${totVencido}</b>`)
     .replace(/\n/g, "<br>")}</p>`).join("");
 
-  if (venc.length) html += buildSection(venc, "venc");
-  if (vig.length) html += buildSection(vig, "vig");
-  if (!rows.length) html += `<p style="${P}"><i>No hay facturas seleccionadas.</i></p>`;
+  if (venc.length) html += buildSection(venc, "venc", tags);
+  if (vig.length) html += buildSection(vig, "vig", tags);
+  if (paid.length) html += buildSection(paid, "pag", tags);
+  if (!rows.length && !paid.length) html += `<p style="${P}"><i>No hay facturas seleccionadas.</i></p>`;
 
   if (rows.some(r => r.abonada && r.abono))
     html += `<p style="margin:10px 0 0;font-size:12px;color:#8a6d00;${FONT}">Las filas resaltadas corresponden a facturas con abono parcial: se indica el monto abonado, la fecha del abono y el saldo que aún queda pendiente.</p>`;
@@ -519,6 +563,7 @@ $("#btnCopyHtml").onclick = async () => {
 };
 
 /* ===== Eventos ===== */
+document.querySelectorAll("input[name=fmt], #optPaid").forEach(el => el.addEventListener("change", renderRows));
 $("#btnParse").onclick = loadData;
 $("#btnSample").onclick = () => { $("#raw").value = SAMPLE; loadData(); };
 $("#btnReset").onclick = () => {

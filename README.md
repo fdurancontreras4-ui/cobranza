@@ -8,6 +8,10 @@ Herramienta de una sola página (`index.html`, sin dependencias) para armar el e
 3. **Revisa las facturas**: desmarca las que no quieras incluir. En las **ABONADAS** escribe el monto abonado y la fecha del abono; el saldo se calcula solo.
 4. **Copiar para pegar en el correo** → pega en Outlook/Gmail.
 
+**Opciones del paso 4:**
+- **Solo la tabla** (por defecto): copia únicamente la tabla, sin mensaje, resumen ni datos de pago. **Correo completo** agrega todo eso.
+- **Mostrar facturas depositadas en verde…**: incluye las facturas pagadas/canceladas con fila verde y etiqueta PAGADA, y marca con etiqueta roja (EN DEUDA / POR VENCER) las pendientes. Las pagadas no suman al saldo.
+
 El correo separa **facturas vencidas** y **vigentes** (el título muestra cuántas son y el monto total) y, dentro de cada una, arma **una tabla por razón social** con su subtotal. Las abonadas muestran total, abonado, fecha de abono y saldo pendiente. Al final hay un resumen de saldo por razón social y los datos de pago.
 
 ## Publicar en GitHub Pages
