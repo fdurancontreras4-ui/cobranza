@@ -327,7 +327,8 @@ $("#selNone").onclick = () => { selected.clear(); renderClients(); renderRows();
 
 function corteDate() { return parseDate($("#corte").value) || new Date(new Date().toDateString()); }
 const isVencida = r => r.venc && r.venc < corteDate();
-const byVenc = (a, b) => (a.venc || 0) - (b.venc || 0);
+// Cronológico: vencimiento ascendente; empate → emisión y luego folio. Sin fecha al final.
+const byVenc = (a, b) => ((a.venc || 8.64e15) - (b.venc || 8.64e15)) || ((a.emision || 8.64e15) - (b.emision || 8.64e15)) || String(a.folio).localeCompare(String(b.folio), "es", { numeric: true });
 function selectedRows() { return invoices.filter(r => selected.has(r.razon)); }
 function groupByRazon(rows) {
   const g = new Map();
